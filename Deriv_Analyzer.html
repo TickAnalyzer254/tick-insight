@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>My Deriv Volatility Analyzer</title>
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:#101827;color:#f4f7fb;font-family:Arial,sans-serif;padding:22px}
+main{max-width:1000px;margin:auto}
+h1{color:#00dfa0;margin:0 0 8px}
+.sub{color:#b8c4d6}
+.panel{background:#1b293b;border:1px solid #304158;border-radius:12px;padding:16px;margin:16px 0}
+select,button{font-size:16px;padding:11px 14px;border-radius:8px;border:0;margin:5px}
+select{background:#fff;color:#111;min-width:230px}
+button{cursor:pointer;font-weight:bold}
+#connect{background:#00dfa0;color:#082016}
+#stop{background:#e6edf5;color:#182333}
+#status{font-weight:bold;color:#ffd166}
+#digits{display:grid;grid-template-columns:repeat(5,minmax(90px,1fr));gap:10px}
+.digit{border-radius:10px;padding:13px 8px;text-align:center;background:#2a3a50}
+.digit strong{display:block;font-size:30px}
+.digit span{display:block;margin-top:5px}
+.high{background:#087a43}.second{background:#1761a8}.lowsecond{background:#a77c08}.lowest{background:#a52c38}
+.legend{font-size:13px;color:#d2dbea;line-height:1.8}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px}
+.stat{background:#26364b;border-radius:9px;padding:12px}
+.stat b{display:block;font-size:22px;margin-top:5px}
+.note{font-size:13px;color:#b8c4d6;line-height:1.5}
+@media(max-width:560px){body{padding:12px}#digits{grid-template-columns:repeat(2,minmax(90px,1fr))}}
+</style>
+</head>
+<body>
+<main>
+<h1>MY DERIV VOLATILITY ANALYZER</h1>
+<div class="sub">Live public market data · Last 500 ticks</div>
+
+<section class="panel">
+  <label for="market">Choose a Volatility market:</label><br>
+  <select id="market">
+    <optgroup label="1-second Volatility">
+      <option value="1HZ10V">Volatility 10 (1s)</option>
+      <option value="1HZ15V">Volatility 15 (1s)</option>
+      <option value="1HZ25V">Volatility 25 (1s)</option>
+      <option value="1HZ30V">Volatility 30 (1s)</option>
+      <option value="1HZ50V" selected>Volatility 50 (1s)</option>
+      <option value="1HZ75V">Volatility 75 (1s)</option>
+      <option value="1HZ90V">Volatility 90 (1s)</option>
+      <option value="1HZ100V">Volatility 100 (1s)</option>
+    </optgroup>
+    <optgroup label="Standard Volatility">
+      <option value="R_10">Volatility 10</option>
+      <option value="R_25">Volatility 25</option>
+      <option value="R_50">Volatility 50</option>
+      <option value="R_75">Volatility 75</option>
+      <option value="R_100">Volatility 100</option>
+    </optgroup>
+  </select>
+  <button id="connect" onclick="connect()">CONNECT</button>
+  <button id="stop" onclick="disconnect()">STOP</button>
+  <p id="status">Not connected. Choose a market and press CONNECT.</p>
+</section>
+
+<section class="panel">
+<h2>Digit frequency (0–9)</h2>
+<div id="digits" class="legend">Connect to Deriv to load digit statistics.</div>
+<p class="legend">Green = highest · Blue = second highest · Yellow = second lowest · Red = lowest. Ties may share a colour.</p>
+</section>
+
+<section class="panel">
+<h2>Market statistics</h2>
+<div class="stats">
+  <div class="stat">Even<b id="even">—</b></div>
+  <div class="stat">Odd<b id="odd">—</b></div>
+  <div class="stat">Over 4 (5–9)<b id="over">—</b></div>
+  <div class="stat">Under 5 (0–4)<b id="under">—</b></div>
+  <div class="stat">Ticks counted<b id="total">0</b></div>
+  <div class="stat">Latest digit<b id="latest">—</b></div>
+</div>
+</section>
+
+<p class="note">This tool reports the frequency of digits in recent ticks. It does not predict the next tick or guarantee a winning trade. It does not place trades and does not need your Deriv password, email password, or 2FA code.</p>
+</main>
+<script>
+let socket = null;
+let digitsHistory = [];
+let currentPipSize = null;
+let requestId = 1;
+
+const statusEl = document.getElementById("status");
+function setStatus(message){ statusEl.textContent = message; }
+
+function disconnect(){
+  if(socket){
+    try { socket.close(); } catch(e) {}
+    socket = null;
+  }
+  setStatus("Disconnected.");
+}
+
+function connect(){
+  disconnect();
+  digitsHistory = [];
+  currentPipSize = null;
+  render();
+  const symbol = document.getElementById("market").value;
+  setStatus("Connecting to Deriv...");
+  socket = new WebSocket("wss://api.derivws.com/trading/v1/options/ws/public");
+
+  socket.onopen = () => {
+    setStatus("Connected. Loading the latest 500 ticks...");
+    socket.send(JSON.stringify({
+      ticks_history: symbol,
+      count: 500,
+      end: "latest",
+      style: "ticks",
+      req_id: requestId++
+    }));
+  };
+
+  socket.onmessage = (event) => {
+    let data;
+    try { data = JSON.parse(event.data); }
+    catch(e){ setStatus("Received an unreadable response. Please reconnect."); return; }
+
+    if(data.error){
+      setStatus("Deriv message: " + data.error.message);
+      return;
+    }
+
+    if(data.msg_type === "history" && data.history){
+      currentPipSize = Number(data.pip_size);
+      digitsHistory = (data.history.prices || []).map(price => lastDigit(price, currentPipSize));
+      digitsHistory = digitsHistory.filter(d => Number.isInteger(d) && d >= 0 && d <= 9).slice(-500);
+      render();
+      setStatus("Live and analysing " + symbol + ". Waiting for new ticks...");
+      socket.send(JSON.stringify({ticks: symbol, subscribe: 1, req_id: requestId++}));
+      return;
+    }
+
+    if(data.msg_type === "tick" && data.tick){
+      const pip = Number.isFinite(Number(data.tick.pip_size)) ? Number(data.tick.pip_size) : currentPipSize;
+      const digit = lastDigit(data.tick.quote, pip);
+      if(Number.isInteger(digit) && digit >= 0 && digit <= 9){
+        digitsHistory.push(digit);
+        if(digitsHistory.length > 500) digitsHistory.shift();
+        render();
+        setStatus("LIVE · " + symbol + " · receiving ticks");
+      }
+    }
+  };
+
+  socket.onerror = () => setStatus("Connection problem. Check your internet and press CONNECT again.");
+  socket.onclose = () => {
+    if(socket) setStatus("Connection closed. Press CONNECT to try again.");
+  };
+}
+
+function lastDigit(value, pipSize){
+  const decimals = Number.isInteger(pipSize) && pipSize >= 0 && pipSize <= 10 ? pipSize : null;
+  let text = decimals === null ? String(value) : Number(value).toFixed(decimals);
+  const decimalPart = text.includes(".") ? text.split(".")[1] : "";
+  if(decimalPart.length === 0) return 0;
+  return Number(decimalPart.slice(-1));
+}
+
+function render(){
+  const counts = Array(10).fill(0);
+  digitsHistory.forEach(d => counts[d]++);
+  const total = digitsHistory.length;
+  const box = document.getElementById("digits");
+
+  if(!total){
+    box.innerHTML = "Waiting for market data...";
+    ["even","odd","over","under"].forEach(id => document.getElementById(id).textContent = "—");
+    document.getElementById("total").textContent = "0";
+    document.getElementById("latest").textContent = "—";
+    return;
+  }
+
+  const unique = [...new Set(counts)].sort((a,b)=>b-a);
+  const max = unique[0];
+  const secondHigh = unique.length > 1 ? unique[1] : null;
+  const min = unique[unique.length-1];
+  const secondLow = unique.length > 1 ? unique[unique.length-2] : null;
+
+  box.innerHTML = counts.map((count,d)=>{
+    let cls = "digit";
+    if(count === max) cls += " high";
+    else if(count === secondHigh) cls += " second";
+    else if(count === min) cls += " lowest";
+    else if(count === secondLow) cls += " lowsecond";
+    return `<div class="${cls}"><strong>${d}</strong><span>${(count/total*100).toFixed(1)}%</span><span>${count} times</span></div>`;
+  }).join("");
+
+  const even = counts[0]+counts[2]+counts[4]+counts[6]+counts[8];
+  const odd = total-even;
+  const over = counts[5]+counts[6]+counts[7]+counts[8]+counts[9];
+  const under = total-over;
+  document.getElementById("even").textContent = (even/total*100).toFixed(1)+"%";
+  document.getElementById("odd").textContent = (odd/total*100).toFixed(1)+"%";
+  document.getElementById("over").textContent = (over/total*100).toFixed(1)+"%";
+  document.getElementById("under").textContent = (under/total*100).toFixed(1)+"%";
+  document.getElementById("total").textContent = String(total);
+  document.getElementById("latest").textContent = String(digitsHistory[total-1]);
+}
+</script>
+</body>
+</html>
