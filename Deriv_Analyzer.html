@@ -19,7 +19,20 @@ button{cursor:pointer;font-weight:bold}
 #stop{background:#e6edf5;color:#182333}
 #status{font-weight:bold;color:#ffd166}
 #digits{display:grid;grid-template-columns:repeat(5,minmax(90px,1fr));gap:10px}
-.digit{border-radius:10px;padding:13px 8px;text-align:center;background:#2a3a50}
+..digit{
+border-radius:50%;
+aspect-ratio:1/1;
+width:100%;
+max-width:140px;
+justify-self:center;
+display:flex;
+flex-direction:column;
+justify-content:center;
+align-items:center;
+text-align:center;
+background:#2a3a50;
+padding:10px;
+}
 .digit strong{display:block;font-size:30px}
 .digit span{display:block;margin-top:5px}
 .high{background:#087a43}.second{background:#1761a8}.lowsecond{background:#a77c08}.lowest{background:#a52c38}
